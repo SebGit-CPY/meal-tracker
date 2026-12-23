@@ -126,7 +126,7 @@ function popup(title, body, actions = [], closeText = 'Cancel') {
   return d;
 }
 function stepper(name, value, step = 0.25) {
-  const input = h('input', { 'aria-label': name, value: fmt(value), autocomplete: 'off', onfocus: () => input.select() });
+  const input = h('input', { 'aria-label': name, value: value == null ? '' : fmt(value), class: value == null && 'check', placeholder: '?', autocomplete: 'off', onfocus: () => input.select() });
   const move = by => { input.value = fmt(clean(Math.min(99, Math.max(0, (parse(input.value) || 0) + by)))); };
   const el = h('div', { class: 'step' }, h('span', {}, name),
     h('button', { type: 'button', 'aria-label': `Less ${name}`, onclick: () => move(-step) }, '–'), input,
@@ -260,7 +260,8 @@ async function deleteRecipe(id) {
   const gone = await change((s, store) => { const at = s.recipes.findIndex(r => r.id === id); store.delete('photo:' + id); return at < 0 ? null : s.recipes.splice(at, 1)[0]; });
   if (gone) toast(`Deleted ${gone.name}`, () => change((s, store) => { s.recipes.push(gone); if (photo) store.put(photo, 'photo:' + id); }));
 }
-function editRecipe(r, photo) {
+// scan: { crop, left, next } when checking a card that was read by scan.js
+function editRecipe(r, photo, scan) {
   const name = h('input', { maxlength: 80, value: r?.name }), notes = h('textarea', { rows: 5 }), steps = steppers(r?.counts || [0, 0, 0, 0, 0]), cal = calorieField('Calories for one serving', r?.cal);
   notes.value = r?.notes || '';
   const area = h('div'), file = h('input', { type: 'file', accept: 'image/*', hidden: true, 'aria-label': 'Choose a picture' });
@@ -274,8 +275,12 @@ function editRecipe(r, photo) {
     file.value = '';
   };
   setPhoto(photo);
-  popup(r ? 'Edit recipe' : 'Add recipe', h('div', {}, h('label', {}, 'Name', name), h('h3', {}, 'Groups (pick any that apply)'), h('div', { class: 'sizes', role: 'group', 'aria-label': 'Groups' }, groups), h('h3', {}, 'Boxes for one serving'), steps, cal,
-    h('h3', {}, 'Recipe card'), area, file, fileErr, h('label', { style: 'margin-top:18px' }, 'Notes, ingredients or steps (optional)', notes)), [['Save', async () => {
+  const same = scan && S.recipes.some(x => x.name.toLowerCase() === r.name.toLowerCase()), unread = scan ? GROUPS.filter((_, i) => r.counts[i] == null) : [];
+  const d = popup(scan ? `Check this card (${scan.left} to go)` : r ? 'Edit recipe' : 'Add recipe', h('div', {},
+    same && h('p', { class: 'err' }, 'You already have a recipe with this name. Skip it if it is the same one.'), h('label', {}, 'Name', name), h('h3', {}, 'Groups (pick any that apply)'), h('div', { class: 'sizes', role: 'group', 'aria-label': 'Groups' }, groups), h('h3', {}, 'Boxes for one serving'),
+    scan && h('p', {}, 'Compare every number with the card.', unread.length > 0 && h('b', { class: 'err' }, ` Could not read ${unread.join(', ').toLowerCase()}. Please fill in.`), r.cal == null && h('b', { class: 'err' }, ' No calories found.')),
+    scan?.crop && h('img', { class: 'strip', src: scan.crop, alt: 'The box numbers and calories on the card' }), steps, cal,
+    h('h3', {}, 'Recipe card'), area, file, fileErr, h('label', { style: 'margin-top:18px' }, 'Notes, ingredients or steps (optional)', notes)), [[scan ? 'Save and next' : 'Save', async () => {
     const next = { name: name.value.trim(), counts: steps.map(s => s.read()), cal: cal.read(), notes: notes.value.trim(), groups: MEALS.filter((_, i) => groups[i].getAttribute('aria-pressed') === 'true'), photo: !!photo };
     if (!next.name) { name.focus(); throw new Error('Give the recipe a name.'); }
     await change((s, store) => {
@@ -285,7 +290,9 @@ function editRecipe(r, photo) {
       if (photo) store.put(photo, 'photo:' + old.id); else store.delete('photo:' + old.id);
     });
     toast(`Saved ${next.name}`);
-  }, 'go']]);
+    scan?.next();
+  }, 'go'], ...(scan ? [['Skip this card', scan.next]] : [])], scan ? 'Stop for now' : 'Cancel');
+  if (scan) d.addEventListener('close', render);
 }
 function shrink(source) {
   const w = source.videoWidth || source.width, ht = source.videoHeight || source.height, k = Math.min(1, 1800 / Math.max(w, ht));
@@ -433,7 +440,7 @@ const PAGES = {
             h('button', { type: 'button', 'aria-label': `Remove ${e.name}`, onclick: () => removeEntry(day, e.id).catch(x => toast(problem(x))) }, 'Remove')))) : none('Nothing yet.'))))];
   },
   Recipes() {
-    return [h('div', { class: 'row top' }, h('h1', {}, 'Recipes'), btn('Add recipe', () => editRecipe(), 'go')),
+    return [h('div', { class: 'row top' }, h('h1', {}, 'Recipes'), h('div', { class: 'row' }, scanButtons(), btn('Add recipe', () => editRecipe(), 'go'))),
       h('div', { class: 'panel' }, recipeList(view, today(), r => showRecipe(r, today()).catch(e => toast(problem(e)))))];
   },
   Week() {

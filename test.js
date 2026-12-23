@@ -8,7 +8,7 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
 (async () => {
   // Served from a subfolder, the way GitHub Pages does it
   const server = require('http').createServer((q, a) => {
-    const f = path.join(__dirname, path.basename(new URL(q.url, 'http://x').pathname.replace(/\/$/, '/index.html')));
+    const f = path.join(__dirname, path.normalize(new URL(q.url, 'http://x').pathname.replace(/\/$/, '/index.html')).replace('/app/', '/'));
     if (!q.url.startsWith('/app/') || !fs.existsSync(f)) return a.writeHead(404).end();
     a.writeHead(200, { 'content-type': TYPES[path.extname(f)] || 'text/plain' }).end(fs.readFileSync(f));
   });
@@ -213,6 +213,28 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
   const after = await n.evaluate(async () => { const s = await load(), soup = s.recipes.find(r => r.name === 'Soup'); return { names: s.recipes.map(r => r.name).sort(), prepped: s.recipes.find(r => r.name === 'Egg cups').prepped, cal: soup.cal, groups: soup.groups, photo: await getPhoto(soup.id) }; });
   assert.deepEqual(after, { names: ['Egg cups', 'Soup', 'Turkey chili'], prepped: 2, cal: 210, groups: ['Lunch'], photo: card });
 
+  // Card text to numbers: anything doubtful comes back as null, never as a guess
+  const read = await p.evaluate(() => ['2/3 fat, 1/5 starch (because of honey)', '1 + 1/5 fat, 3/4 protein, 1/5 starch, % fruit', '1 protein, 1/2 fat, 1 veggie', '1½ proteins and 2 veggies', '1 protein, 1/2 fot, 1 veggie', '1 protein 1 fat', '12 fat', ''].map(t => readBoxes(t).map(n => n && Math.round(n * 100) / 100)));
+  assert.deepEqual(read, [[.67, 0, .2, 0, 0], [1.2, .75, .2, null, 0], [.5, 1, 0, 0, 1], [0, 1.5, 0, 0, 2], [null, 1, null, null, 1], [null, null, 0, 0, 0], [null, 0, 0, 0, 0], [null, null, null, null, null]]);
+
+  // Import scans: a made-up card as JPG, and upside down inside a two-page PDF with a page that is no card
+  const draw = await ctx.newPage(); await draw.setViewportSize({ width: 1275, height: 1650 });
+  const cardJpg = async (title, boxes, turn) => { await draw.setContent(`<body style="margin:0;font:22px Arial;transform:rotate(${turn}deg);width:1275px;height:1650px;background:#fff"><div style="padding:90px"><h1 style="font:bold 52px Georgia">${title}</h1><h2>Ingredients</h2><p>2 cups of sample</p><p>1 cup of water</p><h2>Instructions</h2><p>Stir everything together and serve it cold.</p><p>${boxes}</p><p>Nutritional Facts per serving:</p><p>Calories 315<br>Fat 5 g<br>Protein 20 g</p></div></body>`); return draw.screenshot({ type: 'jpeg', quality: 90 }); };
+  const one = await cardJpg('Sample Noodle Bowl', 'Check Boxes per serving: 1 + 1/2 protein, 3/4 starch, 2 veggie', 0), two = await cardJpg('Sample Fruit Cup', 'Check Boxes per serving: 1/3 fat, 1 fruit', 180), three = await cardJpg('Shopping notes', 'Nothing to see here', 0);
+  await draw.close();
+  const img = b => Buffer.concat([Buffer.from('<< /Subtype /Image /Filter /DCTDecode >>\nstream\n'), b, Buffer.from('\nendstream\n')]);
+  await page('Recipes');
+  await p.getByLabel('Scanned cards').setInputFiles([{ name: 'one.jpg', mimeType: 'image/jpeg', buffer: one }, { name: 'two.pdf', mimeType: 'application/pdf', buffer: Buffer.concat([Buffer.from('%PDF-1.4\n'), img(two), img(three)]) }, { name: 'bad.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 nothing') }]);
+  await p.getByText('bad.pdf. Try scanning').waitFor({ timeout: 60000 }); await tap('Check the others', box());
+  const seen = async () => { await until(async () => await p.locator('dialog').count() === 1, 'one window'); return [await box().getByLabel('Name').inputValue(), ...await box().locator('.step input').evaluateAll(l => l.map(x => x.value)), await box().getByLabel(/Calories/).inputValue()]; };
+  assert.deepEqual(await seen(), ['Sample Noodle Bowl', '0', '1½', '¾', '0', '2', '315']); await shot('scan');
+  await tap('Dinner', box()); await tap('Save and next', box()); await box().getByText('2 to go').waitFor();
+  assert.deepEqual(await seen(), ['Sample Fruit Cup', '⅓', '0', '0', '1', '0', '315']); await tap('Stop for now', box()); await closed();
+  await tap('Check 2 scans'); await tap('Save and next', box()); await box().getByText('1 to go').waitFor();
+  assert.deepEqual((await seen()).slice(1, 6), ['', '', '', '', '']); await tap('Save and next', box()); assert.match(await box().innerText(), /please enter a number/);
+  await tap('Skip this card', box()); await closed(); await p.getByText('All scans checked').waitFor();
+  assert.deepEqual(await p.evaluate(async () => { const s = await load(), r = s.recipes.find(r => r.name === 'Sample Noodle Bowl'); return [r.counts, r.cal, r.groups, (await getPhoto(r.id)).slice(0, 15), s.recipes.filter(r => /Sample/.test(r.name)).length]; }), [[0, 1.5, .75, 0, 2], 315, ['Dinner'], 'data:image/jpeg', 2]);
+
   // Fits a portrait tablet without sideways scrolling
   await p.setViewportSize({ width: 800, height: 1280 });
   for (const t of ['Today', 'Recipes', 'Week', 'Prepped', 'Limits', 'Backup']) { await page(t); assert(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), t); }
@@ -233,6 +255,8 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
   await p.evaluate(() => navigator.serviceWorker.ready.then(() => 0));
   server.closeAllConnections(); await new Promise(ok => server.close(ok));
   await p.goto(url); await page('Recipes'); await p.getByRole('button', { name: /Turkey chili/ }).waitFor();
+  await p.getByLabel('Scanned cards').setInputFiles({ name: 'one.jpg', mimeType: 'image/jpeg', buffer: one }); // the reader works offline too
+  await box().getByText('already have a recipe').waitFor({ timeout: 60000 }); await tap('Skip this card', box()); await closed();
   await ctx.close(); await ctx2.close(); fs.rmSync(tmp, { recursive: true });
   console.log('all checks passed');
 })().catch(e => { console.error(e); process.exit(1); });

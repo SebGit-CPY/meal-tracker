@@ -51,7 +51,9 @@ dialog::backdrop { background:rgb(20 35 30 / .55); }
 .acts { position:sticky; bottom:-22px; background:#fff; padding:14px 0; margin-top:8px; }
 .sizes { display:flex; flex-wrap:wrap; gap:10px; margin-bottom:16px; } .sizes button[aria-pressed=true] { background:var(--main); color:#fff; }
 .step { display:flex; align-items:center; gap:10px; padding:6px 0; } .step span { flex:1; font-weight:600; }
-.step button { width:60px; padding:0; font-size:28px; } .step input { width:100px; text-align:center; font-size:22px; }
+.step button { width:60px; padding:0; font-size:28px; } .strip { width:100%; border:2px solid var(--line); }
+.step input.check { border:3px solid var(--over); }
+.step input { width:100px; text-align:center; font-size:22px; }
 .tick { width:32px; min-height:32px; flex:none; accent-color:var(--main); } summary { min-height:44px; padding:8px 0; color:var(--main); font-weight:600; cursor:pointer; }
 img, video { display:block; max-width:100%; border-radius:10px; margin-bottom:14px; }
 .notes { white-space:pre-wrap; overflow-wrap:anywhere; }
@@ -64,6 +66,7 @@ img, video { display:block; max-width:100%; border-radius:10px; margin-bottom:14
 <main></main>
 <nav aria-label="Pages"></nav>
 <div id="toast" role="status"></div>
+<script src="scan.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
