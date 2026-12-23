@@ -1,7 +1,7 @@
 // Drives the real app in a browser. Needs Playwright. Run: node test.js [folder for screenshots]
 const { chromium } = require('playwright');
 const assert = require('assert'), fs = require('fs'), os = require('os'), path = require('path');
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.mjs': 'text/javascript', '.wasm': 'application/wasm' };
 const shots = process.argv[2], tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'meal-'));
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 
@@ -214,18 +214,26 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
   assert.deepEqual(after, { names: ['Egg cups', 'Soup', 'Turkey chili'], prepped: 2, cal: 210, groups: ['Lunch'], photo: card });
 
   // Card text to numbers: anything doubtful comes back as null, never as a guess
-  const read = await p.evaluate(() => ['2/3 fat, 1/5 starch (because of honey)', '1 + 1/5 fat, 3/4 protein, 1/5 starch, % fruit', '1 protein, 1/2 fat, 1 veggie', '1½ proteins and 2 veggies', '1 protein, 1/2 fot, 1 veggie', '1 protein 1 fat', '12 fat', ''].map(t => readBoxes(t).map(n => n && Math.round(n * 100) / 100)));
-  assert.deepEqual(read, [[.67, 0, .2, 0, 0], [1.2, .75, .2, null, 0], [.5, 1, 0, 0, 1], [0, 1.5, 0, 0, 2], [null, 1, null, null, 1], [null, null, 0, 0, 0], [null, 0, 0, 0, 0], [null, null, null, null, null]]);
+  const read = await p.evaluate(() => ['2/3 fat, 1/5 starch (because of honey)', '1 + 1/5 fat, 3/4 protein, 1/5 starch, % fruit', '1 protein, 1/2 fat, 1 veggie', '1½ proteins and 2 veggies', '1 protein, 1/2 fot, 1 veggie', '1 protein 1 fat', '12 fat', '', '1⅕ fat, 1⁄2 fruit'].map(t => readBoxes(t).map(n => n && Math.round(n * 100) / 100)));
+  assert.deepEqual(read, [[.67, 0, .2, 0, 0], [1.2, .75, .2, null, 0], [.5, 1, 0, 0, 1], [0, 1.5, 0, 0, 2], [null, 1, null, null, 1], [null, null, 0, 0, 0], [null, 0, 0, 0, 0], [null, null, null, null, null], [1.2, 0, 0, .5, 0]]);
 
   // Import scans: a made-up card as JPG, and upside down inside a two-page PDF with a page that is no card
   const draw = await ctx.newPage(); await draw.setViewportSize({ width: 1275, height: 1650 });
+  // PDFs as real files: a full-page scan, a page made of text plus separate pictures, a card over two pages, and a scanner's invisible guess that must not be believed
+  const pdfOf = async html => { await draw.setContent(html); return draw.pdf({ format: 'Letter', printBackground: true, preferCSSPageSize: true }); };
   const cardJpg = async (title, boxes, turn) => { await draw.setContent(`<body style="margin:0;font:22px Arial;transform:rotate(${turn}deg);width:1275px;height:1650px;background:#fff"><div style="padding:90px"><h1 style="font:bold 52px Georgia">${title}</h1><h2>Ingredients</h2><p>2 cups of sample</p><p>1 cup of water</p><h2>Instructions</h2><p>Stir everything together and serve it cold.</p><p>${boxes}</p><p>Nutritional Facts per serving:</p><p>Calories 315<br>Fat 5 g<br>Protein 20 g</p></div></body>`); return draw.screenshot({ type: 'jpeg', quality: 90 }); };
   const one = await cardJpg('Sample Noodle Bowl', 'Check Boxes per serving: 1 + 1/2 protein, 3/4 starch, 2 veggie', 0), two = await cardJpg('Sample Fruit Cup', 'Check Boxes per serving: 1/3 fat, 1 fruit', 180), three = await cardJpg('Shopping notes', 'Nothing to see here', 0);
+  const asPage = b => `<img src="data:image/jpeg;base64,${b.toString('base64')}" style="width:100vw;height:98vh;display:block;break-after:page">`;
+  const scanned = await pdfOf(`<style>@page{margin:0}body{margin:0}</style>${asPage(two)}${asPage(three)}`);
+  const pic = `<img src="data:image/jpeg;base64,${one.toString('base64')}" style="width:150px;height:90px;float:right">`;
+  const mixed = await pdfOf(`${pic}${pic}<h1 style="font:bold 34px Georgia">Sample Oat Squares</h1><h2>Ingredients</h2><p>½ cup of sample oats</p><h2>Instructions</h2><p>Bake.</p><p>Check Boxes per serving: 1⅕ fat, ½ fruit, <b>3/4</b> starch</p><p>Calories 123</p>
+    <h1 style="font:bold 34px Georgia;break-before:page">Sample Long Stew</h1><h2>Ingredients</h2><p>¼ cup of sample beans</p><div style="break-before:page"><p>Simmer all day.</p><p>Check Boxes per serving: 2 protein, 1 veggie</p><p>Calories 400</p></div>`);
   await draw.close();
-  const img = b => Buffer.concat([Buffer.from('<< /Subtype /Image /Filter /DCTDecode >>\nstream\n'), b, Buffer.from('\nendstream\n')]);
+  const guess = 'BT 3 Tr /F1 12 Tf 60 700 Td (Ingredients) Tj 0 -20 Td (Check Boxes per serving: 5 fat) Tj ET q 612 0 0 792 0 0 cm /I Do Q';
+  const hidden = Buffer.concat([Buffer.from(`%PDF-1.4\n1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\n2 0 obj\n<</Type/Pages/Kids[3 0 R]/Count 1>>\nendobj\n3 0 obj\n<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>/XObject<</I 6 0 R>>>>>>\nendobj\n4 0 obj\n<</Length ${guess.length}>>\nstream\n${guess}\nendstream\nendobj\n5 0 obj\n<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>\nendobj\n6 0 obj\n<</Type/XObject/Subtype/Image/Width 1275/Height 1650/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length ${one.length}>>\nstream\n`), one, Buffer.from('\nendstream\nendobj\ntrailer\n<</Root 1 0 R>>\n')]);
   await page('Recipes');
-  await p.getByLabel('Scanned cards').setInputFiles([{ name: 'one.jpg', mimeType: 'image/jpeg', buffer: one }, { name: 'two.pdf', mimeType: 'application/pdf', buffer: Buffer.concat([Buffer.from('%PDF-1.4\n'), img(two), img(three)]) }, { name: 'bad.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 nothing') }]);
-  await p.getByText('bad.pdf. Try scanning').waitFor({ timeout: 60000 }); await tap('Check the others', box());
+  await p.getByLabel('Scanned cards').setInputFiles([{ name: 'one.jpg', mimeType: 'image/jpeg', buffer: one }, { name: 'two.pdf', mimeType: 'application/pdf', buffer: scanned }, { name: 'bad.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 nothing') }]);
+  await p.getByText('bad.pdf. If a file').waitFor({ timeout: 60000 }); await tap('Check the others', box());
   const seen = async () => { await until(async () => await p.locator('dialog').count() === 1, 'one window'); return [await box().getByLabel('Name').inputValue(), ...await box().locator('.step input').evaluateAll(l => l.map(x => x.value)), await box().getByLabel(/Calories/).inputValue()]; };
   assert.deepEqual(await seen(), ['Sample Noodle Bowl', '0', '1½', '¾', '0', '2', '315']); await shot('scan');
   await tap('Dinner', box()); await tap('Save and next', box()); await box().getByText('2 to go').waitFor();
@@ -234,6 +242,14 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
   assert.deepEqual((await seen()).slice(1, 6), ['', '', '', '', '']); await tap('Save and next', box()); assert.match(await box().innerText(), /please enter a number/);
   await tap('Skip this card', box()); await closed(); await p.getByText('All scans checked').waitFor();
   assert.deepEqual(await p.evaluate(async () => { const s = await load(), r = s.recipes.find(r => r.name === 'Sample Noodle Bowl'); return [r.counts, r.cal, r.groups, (await getPhoto(r.id)).slice(0, 15), s.recipes.filter(r => /Sample/.test(r.name)).length]; }), [[0, 1.5, .75, 0, 2], 315, ['Dinner'], 'data:image/jpeg', 2]);
+
+  await p.getByLabel('Scanned cards').setInputFiles([{ name: 'mixed.pdf', mimeType: 'application/pdf', buffer: mixed }, { name: 'hidden.pdf', mimeType: 'application/pdf', buffer: hidden }]);
+  await box().getByText('3 to go').waitFor({ timeout: 60000 }); // pictures are not cards, and the two-page card is one
+  assert.deepEqual(await p.evaluate(() => queue.map(q => [q.name, q.counts, q.cal, q.notes, !!q.crop])), [
+    ['Sample Oat Squares', [1.2, 0, .75, .5, 0], 123, 'Ingredients\n½ cup of sample oats\nInstructions\nBake.', true],
+    ['Sample Long Stew', [0, 2, 0, 0, 1], 400, 'Ingredients\n¼ cup of sample beans\nSimmer all day.', true],
+    ['Sample Noodle Bowl', [0, 1.5, .75, 0, 2], 315, '', true]]);
+  await tap('Skip this card', box()); await box().getByText('2 to go').waitFor(); await shot('two'); await tap('Skip this card', box()); await box().getByText('1 to go').waitFor(); await tap('Skip this card', box()); await closed();
 
   // Fits a portrait tablet without sideways scrolling
   await p.setViewportSize({ width: 800, height: 1280 });

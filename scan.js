@@ -1,5 +1,6 @@
 // Reads scanned recipe cards on this device. Nothing is sent anywhere. Uses the helpers in app.js.
 const SCAN_GROUPS = [/\bfats?\b/i, /\bproteins?\b/i, /\bstarch(es)?\b/i, /\bfruits?\b/i, /\bveg(gies?|gys?|etables?)?\b/i];
+const NOT_LOADED = 'The card reader could not be loaded. Connect to the internet and try again.';
 let queue = []; // cards read but not checked yet
 
 // "1 + 1/5 fat, 3/4 protein" to five numbers. null means it was not read for sure and must be filled in.
@@ -9,7 +10,7 @@ function readBoxes(text) {
   for (const part of text.replace(/\([^)]*\)?/g, ' ').split(/[,;&]|\.(?=\s|$)|\band\b/i)) {
     const found = SCAN_GROUPS.flatMap((g, i) => g.test(part) ? [i] : []);
     if (!found.length) { if (part.trim()) stray = true; continue; }
-    const n = parse(part.slice(0, part.search(SCAN_GROUPS[found[0]])).replace(/(\d)\s*\+\s*/, '$1 '));
+    const n = parse(part.slice(0, part.search(SCAN_GROUPS[found[0]])).replace('⁄', '/').replace(/(\d)\s*\+\s*/, '$1 '));
     for (const i of found) { counts[i] = found.length > 1 || seen.has(i) || !(n <= 6) ? null : clean(n); seen.add(i); }
   }
   return counts.map((c, i) => !seen.size || (stray && !seen.has(i)) ? null : c);
@@ -24,23 +25,41 @@ function readLines(lines) {
   const end = lines.find(l => /^\W*ingredients/i.test(l.text))?.bbox.y0 ?? Infinity;
   const title = lines.filter(l => l.bbox.y0 < end - 10 && !/nutrition|@/i.test(l.text) && words(l).replace(/[^a-z]/gi, '').length > 3)
     .sort((a, b) => b.rowAttributes.rowHeight - a.rowAttributes.rowHeight)[0];
-  const per = m?.[1]?.trim();
-  return { name: (title ? words(title) : '') + (title && per && !/^serving/i.test(per) ? ` (per ${per})` : ''), counts: readBoxes(m ? m[2] + (wraps ? ' ' + next.text : '') : ''),
-    cal: calLine ? Number(calLine.text.match(/calories\s+(\d+)/i)[1]) : null, found: !!boxLine, boxLine: boxLine?.bbox, calLine: calLine?.bbox };
+  const from = lines.findIndex(l => /^\W*ingredients/i.test(l.text));
+  return { title: title ? words(title) : '', per: m?.[1]?.trim(), counts: readBoxes(m ? m[2] + (wraps ? ' ' + next.text : '') : ''), cal: calLine ? Number(calLine.text.match(/calories\s+(\d+)/i)[1]) : null,
+    found: !!boxLine, ingredients: from >= 0, text: lines.slice(Math.max(0, from), at < 0 ? undefined : at).map(l => l.text.trim()).join('\n'), boxLine: boxLine?.bbox, calLine: calLine?.bbox };
 }
 
-// shortcut: takes the photos out of a scanner's PDF, use pdf.js if someone needs PDFs that are not plain color or gray scans
-async function pagesOf(file) {
-  const bytes = await file.arrayBuffer(), text = new TextDecoder('latin1').decode(bytes);
-  if (!text.startsWith('%PDF')) return [file];
-  const out = [], start = /\/DCTDecode[^]*?stream\r?\n/g;
-  while (start.exec(text)) {
-    const end = text.indexOf('endstream', start.lastIndex);
-    if (end < 0) break;
-    out.push(new Blob([bytes.slice(start.lastIndex, end)], { type: 'image/jpeg' }));
-    start.lastIndex = end;
+// ---------- PDFs ----------
+async function openPdf(bytes) {
+  const at = new URL('ocr/', location.href).href;
+  let pdfjs;
+  try { pdfjs = await import(at + 'pdf.min.mjs'); } catch { throw new Error(NOT_LOADED); }
+  pdfjs.GlobalWorkerOptions.workerSrc = at + 'pdf.worker.min.mjs';
+  return { pdfjs, pdf: await pdfjs.getDocument({ data: bytes, wasmUrl: at, useWorkerFetch: true, isEvalSupported: false }).promise };
+}
+// Draws the whole page, and returns its real text if it has any. Invisible text is a scanner's own guess, so it is ignored.
+async function drawPage(pdfjs, page) {
+  const size = page.getViewport({ scale: 1 }), viewport = page.getViewport({ scale: 2000 / Math.max(size.width, size.height) });
+  const canvas = h('canvas', { width: Math.round(viewport.width), height: Math.round(viewport.height) });
+  await page.render({ canvas, viewport }).promise;
+  const ops = await page.getOperatorList(), hidden = ops.fnArray.some((f, i) => f === pdfjs.OPS.setTextRenderingMode && ops.argsArray[i][0] === 3);
+  if (hidden) return { canvas, lines: [] };
+  const rows = [];
+  for (const item of (await page.getTextContent()).items) {
+    if (!item.str?.trim()) continue;
+    const [a, b, c, d, x, y] = pdfjs.Util.transform(viewport.transform, item.transform), tall = Math.hypot(c, d);
+    if (Math.abs(b) > Math.abs(a) || a < 0) return { canvas, lines: [] }; // sideways or upside down
+    let row = rows.find(r => Math.abs(r.y - y) < Math.min(r.tall, tall) * 0.4);
+    if (!row) rows.push(row = { y, tall, parts: [] });
+    row.tall = Math.max(row.tall, tall);
+    row.parts.push({ x, end: x + item.width * viewport.scale, text: item.str });
   }
-  return out;
+  return { canvas, lines: rows.sort((a, b) => a.y - b.y).map(({ y, tall, parts }) => {
+    parts.sort((a, b) => a.x - b.x);
+    const text = parts.reduce((t, p, i) => t + (i && p.x - parts[i - 1].end > tall * 0.12 ? ' ' : '') + p.text, '').replace(/\s+/g, ' ');
+    return { text, words: text.split(' ').map(w => ({ text: w, confidence: 100 })), rowAttributes: { rowHeight: tall }, bbox: { x0: parts[0].x, x1: Math.max(...parts.map(p => p.end)), y0: y - tall, y1: y + tall * 0.3 } };
+  }) };
 }
 function turned(image, turn) {
   const k = Math.min(1, 2600 / Math.max(image.width, image.height)), w = Math.round(image.width * k), ht = Math.round(image.height * k), side = turn % 180;
@@ -53,7 +72,7 @@ async function startReader() {
   try {
     if (!window.Tesseract) await new Promise((ok, no) => document.head.append(h('script', { src: 'ocr/tesseract.min.js', onload: ok, onerror: no })));
     return await Tesseract.createWorker('eng', 1, { workerPath: at('worker.min.js'), corePath: at('tesseract-core-simd-lstm.wasm.js'), langPath: at('').slice(0, -1), workerBlobURL: false, cacheMethod: 'none', errorHandler: () => {} });
-  } catch { throw new Error('The card reader could not be loaded. Connect to the internet and try again.'); }
+  } catch { throw new Error(NOT_LOADED); }
 }
 async function readCard(reader, image) {
   let best;
@@ -63,7 +82,11 @@ async function readCard(reader, image) {
     if (!best || score > best.score) best = { ...card, canvas, score };
     if (score > 70) break; // readable, so it is the right way up
   }
-  const { name, counts, cal, canvas, boxLine: b, calLine: c } = best;
+  return { ...best, text: '' }; // small fractions in the ingredients are misread too often to keep
+}
+const addedName = c => c.title + (c.title && c.per && !/^serving/i.test(c.per) ? ` (per ${c.per})` : '');
+function toReview(card) {
+  const { canvas, boxLine: b, calLine: c, counts, cal, text } = card;
   let crop = null;
   if (b) {
     const top = Math.max(0, b.y0 - 15), bottom = Math.min(canvas.height, (c && c.y1 > b.y0 && c.y1 - b.y0 < canvas.height / 4 ? c : b).y1 + 15);
@@ -72,30 +95,40 @@ async function readCard(reader, image) {
     cut.getContext('2d').drawImage(canvas, -left, -top);
     crop = cut.toDataURL('image/jpeg', 0.9);
   }
-  return { name, counts, cal, crop, groups: [], notes: '', photo: shrink(canvas) };
+  return { name: addedName(card), counts, cal, crop, groups: [], notes: text, photo: shrink(canvas, card.pages ? 3600 : 1800) };
+}
+// A page with the numbers but no ingredients, after one with ingredients but no numbers, is the second half of that card.
+function joined(a, b) {
+  if (!a || a.found || !a.ingredients || !b.found || b.ingredients) return null;
+  const canvas = h('canvas', { width: Math.max(a.canvas.width, b.canvas.width), height: a.canvas.height + b.canvas.height }), g = canvas.getContext('2d'), down = a.canvas.height;
+  g.fillStyle = '#fff'; g.fillRect(0, 0, canvas.width, canvas.height); g.drawImage(a.canvas, 0, 0); g.drawImage(b.canvas, 0, down);
+  const lower = box => box && { ...box, y0: box.y0 + down, y1: box.y1 + down };
+  return { ...b, title: a.title, ingredients: true, text: [a.text, b.text].filter(Boolean).join('\n'), canvas, pages: 2, boxLine: lower(b.boxLine), calLine: lower(b.calLine) };
 }
 async function readScans(files) {
   const status = h('p', { role: 'status' }, 'Getting ready. The first time takes a little longer.'), trouble = [];
   const d = popup('Reading the scans', h('div', {}, status, none('The scans stay on this device.')), [], 'Stop');
-  let reader, count = 0;
+  let reader, last = null, done = 0;
+  const keep = () => { if (last) queue.push(toReview(last)); last = null; };
   try {
-    reader = await startReader();
     for (const [i, file] of files.entries()) {
       try {
-        const pages = await pagesOf(file);
-        if (!pages.length) throw 0;
-        for (const page of pages) {
-          if (!d.open) break;
-          status.textContent = `Reading card ${count + 1}${files.length > 1 ? ` (file ${i + 1} of ${files.length})` : ` of ${pages.length}`}`;
-          const image = await createImageBitmap(page);
-          if (image.width >= 400) { queue.push(await readCard(reader, image)); count++; }
-          image.close();
+        const bytes = new Uint8Array(await file.arrayBuffer()), doc = String.fromCharCode(...bytes.slice(0, 1024)).includes('%PDF') && await openPdf(bytes);
+        for (let n = 1; n <= (doc ? doc.pdf.numPages : 1) && d.open; n++) {
+          status.textContent = `Reading page ${++done}${files.length > 1 ? ` (file ${i + 1} of ${files.length})` : doc ? ` of ${doc.pdf.numPages}` : ''}`;
+          const { canvas, lines } = doc ? await drawPage(doc.pdfjs, await doc.pdf.getPage(n)) : { canvas: turned(await createImageBitmap(file), 0), lines: [] };
+          let card = { ...readLines(lines), canvas };
+          if (!card.found && !card.ingredients) card = await readCard(reader ||= await startReader(), canvas);
+          const whole = joined(last, card);
+          if (whole) last = whole; else { keep(); last = card; }
         }
-      } catch { trouble.push(file.name); }
+        keep();
+        await doc?.pdf?.loadingTask.destroy();
+      } catch (e) { keep(); if (e.message === NOT_LOADED) throw e; trouble.push(file.name); }
     }
   } finally { await reader?.terminate(); d.close(); render(); }
   const go = () => { if (queue.length) reviewNext(); };
-  if (trouble.length) popup('Some files could not be read', h('p', {}, `${trouble.join(', ')}. Try scanning in color, or save as JPG.`), queue.length ? [['Check the others', go, 'go']] : [], 'Close');
+  if (trouble.length) popup('Some files could not be read', h('p', {}, `${trouble.join(', ')}. If a file is locked with a password, save a copy without it, or save as JPG.`), queue.length ? [['Check the others', go, 'go']] : [], 'Close');
   else go();
 }
 function reviewNext() {

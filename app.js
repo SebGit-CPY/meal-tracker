@@ -6,13 +6,13 @@ const MEALS = ['Breakfast', 'Lunch', 'Dinner', 'Snacks', 'Sides', 'Treats'];
 const WEEK = 7 * 24 * 3600 * 1000;
 
 // ---------- numbers ----------
-const FRACTIONS = { '⅛':1/8, '⅙':1/6, '¼':1/4, '⅓':1/3, '⅜':3/8, '½':1/2, '⅝':5/8, '⅔':2/3, '¾':3/4, '⅚':5/6, '⅞':7/8 };
+const FRACTIONS = { '⅛':1/8, '⅙':1/6, '¼':1/4, '⅓':1/3, '⅜':3/8, '½':1/2, '⅝':5/8, '⅔':2/3, '¾':3/4, '⅚':5/6, '⅞':7/8, '⅕':1/5, '⅖':2/5, '⅗':3/5, '⅘':4/5 };
 const FRACTION = new RegExp('[' + Object.keys(FRACTIONS).join('') + ']');
 const clean = n => Math.round(n * 1e6) / 1e6;
 function fmt(n) {
   const whole = Math.floor(n + 0.005), rest = n - whole;
   if (Math.abs(rest) < 0.005) return String(whole);
-  const f = Object.keys(FRACTIONS).find(k => Math.abs(FRACTIONS[k] - rest) < 0.004);
+  const f = Object.keys(FRACTIONS).find(k => !'⅕⅖⅗⅘'.includes(k) && Math.abs(FRACTIONS[k] - rest) < 0.004);
   return f ? (whole || '') + f : String(Math.round(n * 100) / 100);
 }
 // Reads 2, 1.25, 1/3, 1 1/4, ½ and 1½. Anything else is NaN.
@@ -294,8 +294,8 @@ function editRecipe(r, photo, scan) {
   }, 'go'], ...(scan ? [['Skip this card', scan.next]] : [])], scan ? 'Stop for now' : 'Cancel');
   if (scan) d.addEventListener('close', render);
 }
-function shrink(source) {
-  const w = source.videoWidth || source.width, ht = source.videoHeight || source.height, k = Math.min(1, 1800 / Math.max(w, ht));
+function shrink(source, max = 1800) {
+  const w = source.videoWidth || source.width, ht = source.videoHeight || source.height, k = Math.min(1, max / Math.max(w, ht));
   const c = h('canvas', { width: Math.round(w * k), height: Math.round(ht * k) });
   c.getContext('2d').drawImage(source, 0, 0, c.width, c.height);
   return c.toDataURL('image/jpeg', 0.85);
