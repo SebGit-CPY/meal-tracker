@@ -1,0 +1,7 @@
+# Never publish private data: backups, import files, scans
+*backup*
+*.json
+*.jpg
+*.jpeg
+*.pdf
+*.xls*
