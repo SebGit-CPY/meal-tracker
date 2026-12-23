@@ -217,6 +217,16 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
   const read = await p.evaluate(() => ['2/3 fat, 1/5 starch (because of honey)', '1 + 1/5 fat, 3/4 protein, 1/5 starch, % fruit', '1 protein, 1/2 fat, 1 veggie', '1½ proteins and 2 veggies', '1 protein, 1/2 fot, 1 veggie', '1 protein 1 fat', '12 fat', '', '1⅕ fat, 1⁄2 fruit'].map(t => readBoxes(t).map(n => n && Math.round(n * 100) / 100)));
   assert.deepEqual(read, [[.67, 0, .2, 0, 0], [1.2, .75, .2, null, 0], [.5, 1, 0, 0, 1], [0, 1.5, 0, 0, 2], [null, 1, null, null, 1], [null, null, 0, 0, 0], [null, 0, 0, 0, 0], [null, null, null, null, null], [1.2, 0, 0, .5, 0]]);
 
+  // The name is never the letterhead, even when the logo is the largest text and is read in pieces
+  const named = await p.evaluate(() => {
+    const line = (text, y0, tall) => ({ text, words: text.split(' ').map(t => ({ text: t, confidence: 95 })), rowAttributes: { rowHeight: tall }, bbox: { x0: 0, x1: 500, y0, y1: y0 + tall } });
+    const card = (logo, name) => ({ per: 'serving', ...readLines([...logo, line(name, 200, 40), line('Recipe created by: Someone', 260, 15), line('Ingredients', 300, 35), line('Calories 90', 1600, 15)]) });
+    const known = [line('N utritio n', 20, 90), line('by Sample Inc.', 112, 20)], unknown = [line('Leafy Sample Kitchen', 20, 90)];
+    const a = [card(known, 'Plum Tart')], b = ['Plum Tart', 'Leek Pie', 'Rice Cups'].map(n => card(unknown, n));
+    nameCards(a); nameCards(b); return [...a, ...b].map(c => c.name);
+  });
+  assert.deepEqual(named, ['Plum Tart', 'Plum Tart', 'Leek Pie', 'Rice Cups']);
+
   // Import scans: a made-up card as JPG, and upside down inside a two-page PDF with a page that is no card
   const draw = await ctx.newPage(); await draw.setViewportSize({ width: 1275, height: 1650 });
   // PDFs as real files: a full-page scan, a page made of text plus separate pictures, a card over two pages, and a scanner's invisible guess that must not be believed

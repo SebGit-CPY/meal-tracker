@@ -20,13 +20,15 @@ function readLines(lines) {
   const m = boxLine?.text.match(/check\s*box(?:es)?\s*(?:per\s+([^:;.\d]+))?[:;.]?\s*(.*)/i);
   const wraps = boxLine && next && !/nutri|calor|\d\s*m?g\b/i.test(next.text) && SCAN_GROUPS.some(g => g.test(next.text));
   const calLine = lines.find(l => /calories\s+\d{1,4}\b/i.test(l.text) && !/worth/i.test(l.text));
-  // The name is the largest text above the ingredients.
+  // The name is the largest text above the ingredients and below the letterhead, whose logo is often read in pieces.
   const words = l => l.words.filter(w => w.confidence >= 70 && /[a-z0-9&]/i.test(w.text)).map(w => w.text).join(' ');
   const end = lines.find(l => /^\W*ingredients/i.test(l.text))?.bbox.y0 ?? Infinity;
-  const title = lines.filter(l => l.bbox.y0 < end - 10 && !/nutrition|@/i.test(l.text) && words(l).replace(/[^a-z]/gi, '').length > 3)
-    .sort((a, b) => b.rowAttributes.rowHeight - a.rowAttributes.rowHeight)[0];
+  const top = Math.max(0, ...lines.map(l => l.bbox.y1)) * 0.15, letterhead = l => /nutrit|utriti|consultant|@|\.com/i.test(l.text.replace(/\s/g, ''));
+  const below = Math.max(0, ...lines.filter(l => l.bbox.y0 < Math.min(top, end) && letterhead(l)).map(l => l.bbox.y1));
+  const titles = lines.filter(l => l.bbox.y0 < end - 10 && (l.bbox.y0 + l.bbox.y1) / 2 > below && !letterhead(l) && !/^\W*(by\b|by[A-Z]|recipe created|bonus recipe|makes\b)|\binc\b/i.test(l.text) && words(l).replace(/[^a-z]/gi, '').length > 3)
+    .sort((a, b) => b.rowAttributes.rowHeight - a.rowAttributes.rowHeight).map(words);
   const from = lines.findIndex(l => /^\W*ingredients/i.test(l.text));
-  return { title: title ? words(title) : '', per: m?.[1]?.trim(), counts: readBoxes(m ? m[2] + (wraps ? ' ' + next.text : '') : ''), cal: calLine ? Number(calLine.text.match(/calories\s+(\d+)/i)[1]) : null,
+  return { titles, per: m?.[1]?.trim(), counts: readBoxes(m ? m[2] + (wraps ? ' ' + next.text : '') : ''), cal: calLine ? Number(calLine.text.match(/calories\s+(\d+)/i)[1]) : null,
     found: !!boxLine, ingredients: from >= 0, text: lines.slice(Math.max(0, from), at < 0 ? undefined : at).map(l => l.text.trim()).join('\n'), boxLine: boxLine?.bbox, calLine: calLine?.bbox };
 }
 
@@ -84,9 +86,16 @@ async function readCard(reader, image) {
   }
   return { ...best, text: '' }; // small fractions in the ingredients are misread too often to keep
 }
-const addedName = c => c.title + (c.title && c.per && !/^serving/i.test(c.per) ? ` (per ${c.per})` : '');
+// Text on three or more cards is letterhead, not a recipe name.
+function nameCards(cards) {
+  const plain = t => t.toLowerCase().replace(/[^a-z]/g, ''), often = t => cards.filter(c => c.titles.some(x => plain(x) === plain(t))).length > 2;
+  for (const c of cards) {
+    const title = c.titles.find(t => !often(t)) || '';
+    c.name = title + (title && c.per && !/^serving/i.test(c.per) ? ` (per ${c.per})` : '');
+  }
+}
 function toReview(card) {
-  const { canvas, boxLine: b, calLine: c, counts, cal, text } = card;
+  const { canvas, boxLine: b, calLine: c, counts, cal, text, titles, per } = card;
   let crop = null;
   if (b) {
     const top = Math.max(0, b.y0 - 15), bottom = Math.min(canvas.height, (c && c.y1 > b.y0 && c.y1 - b.y0 < canvas.height / 4 ? c : b).y1 + 15);
@@ -95,7 +104,7 @@ function toReview(card) {
     cut.getContext('2d').drawImage(canvas, -left, -top);
     crop = cut.toDataURL('image/jpeg', 0.9);
   }
-  return { name: addedName(card), counts, cal, crop, groups: [], notes: text, photo: shrink(canvas, card.pages ? 3600 : 1800) };
+  return { name: '', titles, per, counts, cal, crop, groups: [], notes: text, photo: shrink(canvas, card.pages ? 3600 : 1800) };
 }
 // A page with the numbers but no ingredients, after one with ingredients but no numbers, is the second half of that card.
 function joined(a, b) {
@@ -103,7 +112,7 @@ function joined(a, b) {
   const canvas = h('canvas', { width: Math.max(a.canvas.width, b.canvas.width), height: a.canvas.height + b.canvas.height }), g = canvas.getContext('2d'), down = a.canvas.height;
   g.fillStyle = '#fff'; g.fillRect(0, 0, canvas.width, canvas.height); g.drawImage(a.canvas, 0, 0); g.drawImage(b.canvas, 0, down);
   const lower = box => box && { ...box, y0: box.y0 + down, y1: box.y1 + down };
-  return { ...b, title: a.title, ingredients: true, text: [a.text, b.text].filter(Boolean).join('\n'), canvas, pages: 2, boxLine: lower(b.boxLine), calLine: lower(b.calLine) };
+  return { ...b, titles: a.titles, ingredients: true, text: [a.text, b.text].filter(Boolean).join('\n'), canvas, pages: 2, boxLine: lower(b.boxLine), calLine: lower(b.calLine) };
 }
 async function readScans(files) {
   const status = h('p', { role: 'status' }, 'Getting ready. The first time takes a little longer.'), trouble = [];
@@ -126,7 +135,7 @@ async function readScans(files) {
         await doc?.pdf?.loadingTask.destroy();
       } catch (e) { keep(); if (e.message === NOT_LOADED) throw e; trouble.push(file.name); }
     }
-  } finally { await reader?.terminate(); d.close(); render(); }
+  } finally { await reader?.terminate(); nameCards(queue); d.close(); render(); }
   const go = () => { if (queue.length) reviewNext(); };
   if (trouble.length) popup('Some files could not be read', h('p', {}, `${trouble.join(', ')}. If a file is locked with a password, save a copy without it, or save as JPG.`), queue.length ? [['Check the others', go, 'go']] : [], 'Close');
   else go();
