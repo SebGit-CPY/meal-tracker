@@ -198,14 +198,19 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
   await n.reload(); await tap('Recipes', n.locator('nav')); await n.getByRole('button', { name: /Turkey chili/ }).waitFor();
 
   // Importing recipes adds the ticked ones with their cards and keeps what is there
-  await n.evaluate(() => change(s => { s.recipes[0].prepped = 2; })); await tap('Backup', n.locator('nav'));
-  await give(n, 'Import file', good); await n.getByText('That is a backup').waitFor();
+  await n.evaluate(() => change(s => { s.recipes.find(r => r.name === 'Egg cups').prepped = 2; })); await tap('Backup', n.locator('nav'));
+  // A backup from another device only adds: own recipes, history and limits stay
+  const before = await n.evaluate(async () => { const s = await load(); s.recipes.splice(s.recipes.findIndex(r => r.name === 'Turkey chili'), 1); await change(x => { x.recipes = s.recipes; x.foods = s.foods.slice(1); x.limits.at(-1).v = [2, 2, 2, 2, 2]; }); return { days: S.days, limits: S.limits }; });
+  await give(n, 'Import file', good); assert.equal(await n.getByLabel('Add Egg cups').isChecked(), false); await n.getByText('1 new food for').waitFor();
+  await tap('Add', n.locator('dialog')); await n.getByText('Added 1 food and 1 recipe').waitFor();
+  const merged = await n.evaluate(async () => { const s = await load(), r = s.recipes.find(r => r.name === 'Turkey chili'); return { days: s.days, limits: s.limits, names: s.recipes.map(r => r.name).sort(), groups: r.groups, photo: await getPhoto(r.id), foods: s.foods.length }; });
+  assert.deepEqual(merged, { ...before, names: ['Egg cups', 'Turkey chili'], groups: ['Lunch', 'Dinner'], photo: Object.values(good.photos)[0], foods: 5 });
   const card = 'data:image/png;base64,' + PNG.toString('base64'), rec = (name, photo) => ({ name, notes: 'Stir.', counts: [0, 1, 0, 0, 2], cal: 210, groups: ['Lunch'], photo });
   await give(n, 'Import file', { ...pack, foods: [], recipes: [rec('Soup', card), rec('Stew', null), rec('turkey CHILI', null)] });
   assert.equal(await n.getByLabel('Add turkey CHILI').isChecked(), false); await n.getByLabel('Add Stew').uncheck();
   if (shots) await n.screenshot({ path: path.join(shots, 'import.png') });
   await tap('Add', n.locator('dialog')); await n.getByText('Added 0 foods and 1 recipe').waitFor();
-  const after = await n.evaluate(async () => { const s = await load(), soup = s.recipes.find(r => r.name === 'Soup'); return { names: s.recipes.map(r => r.name).sort(), prepped: s.recipes[0].prepped, cal: soup.cal, groups: soup.groups, photo: await getPhoto(soup.id) }; });
+  const after = await n.evaluate(async () => { const s = await load(), soup = s.recipes.find(r => r.name === 'Soup'); return { names: s.recipes.map(r => r.name).sort(), prepped: s.recipes.find(r => r.name === 'Egg cups').prepped, cal: soup.cal, groups: soup.groups, photo: await getPhoto(soup.id) }; });
   assert.deepEqual(after, { names: ['Egg cups', 'Soup', 'Turkey chili'], prepped: 2, cal: 210, groups: ['Lunch'], photo: card });
 
   // Fits a portrait tablet without sideways scrolling

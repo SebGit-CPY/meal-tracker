@@ -348,10 +348,13 @@ function checkBackup(b) {
 }
 const readJson = async file => { try { return JSON.parse(await file.text()); } catch { return null; } };
 const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
-// Adds foods and recipes from a private file. Never replaces or removes anything.
+// Adds foods and recipes from an import file, or from a backup made on another device. Never replaces or removes anything.
 async function importFile(file) {
-  const b = await readJson(file);
-  if (b?.app === 'meal-tracker' && b.state) throw new Error('That is a backup. Use "Choose a backup file" for it.');
+  let b = await readJson(file);
+  if (b?.state) {
+    checkBackup(b);
+    b = { app: b.app, kind: 'import', version: 1, foods: b.state.foods || [], recipes: b.state.recipes.map(r => ({ ...r, groups: r.groups || [], photo: b.photos[r.id] })) };
+  }
   if (!(b?.app === 'meal-tracker' && b.kind === 'import' && b.version === 1 && Array.isArray(b.foods) && b.foods.every(isFood) && Array.isArray(b.recipes)
     && b.recipes.every(r => text(r?.name) && text(r.notes) && nums(r.counts) && cal(r.cal) && Array.isArray(r.groups) && (r.photo == null || isPhoto(r.photo)))))
     throw new Error('That is not a Meal Tracker import file, or it is damaged. Nothing was added.');
@@ -469,7 +472,7 @@ const PAGES = {
       h('div', { class: 'panel' }, h('h2', {}, 'Save a backup'), h('p', {}, 'Recipes and history are kept only on this tablet. A backup is one file with everything in it, photos included. Keep a copy off the tablet, such as in your email. It is not password protected, so only share it with people you trust.'),
         none(S.backupAt ? `Last backup: ${new Date(S.backupAt).toLocaleDateString(undefined, { dateStyle: 'long' })}` : 'No backup yet.'), btn('Save a backup', saveBackup, 'go')),
       h('div', { class: 'panel' }, h('h2', {}, 'Restore a backup'), h('p', {}, 'Brings back everything from a backup file and replaces what is in the app now.'), btn('Choose a backup file', () => file.click()), file),
-      h('div', { class: 'panel' }, h('h2', {}, 'Import foods or recipes'), h('p', {}, 'Adds what is in an import file and keeps everything you already have. You can check it first.'), btn('Choose an import file', () => add.click(), 'go'), add)];
+      h('div', { class: 'panel' }, h('h2', {}, 'Import foods or recipes'), h('p', {}, 'Adds the recipes and foods from an import file, or from a backup made on another device. Everything you already have stays. You can check it first.'), btn('Choose an import file', () => add.click(), 'go'), add)];
   },
 };
 function render() {
