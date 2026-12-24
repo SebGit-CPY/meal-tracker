@@ -7,13 +7,15 @@
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#235c4b">
 <link rel="manifest" href="manifest.webmanifest">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
 <title>Meal Tracker</title>
 <link rel="icon" href="icon-192.png">
 <style>
 :root { color-scheme: light; --ink:#1d2b27; --soft:#53635d; --line:#c9d3ce; --bg:#eef2ef; --card:#fff; --main:#235c4b; --over:#a8321f;
   --g0:#a87400; --g1:#a63d57; --g2:#8a5a33; --g3:#7a4a9c; --g4:#3b7a35; }
 * { box-sizing: border-box; }
+html { scrollbar-gutter:stable; }
+html:has(dialog[open]) { overflow:hidden; } /* the page behind an open window stays put */
 body { margin:0; background:var(--bg); color:var(--ink); font:20px/1.4 "Segoe UI", system-ui, sans-serif; padding-bottom:96px; }
 main { max-width:1100px; margin:auto; padding:20px; }
 h1 { font-size:30px; margin:0; } h2 { font-size:23px; margin:0 0 12px; } p { margin:0 0 14px; }
@@ -45,7 +47,7 @@ li small, .pick small { display:block; font-size:17px; font-weight:400; color:va
 nav { position:fixed; inset:auto 0 0; display:flex; background:var(--card); border-top:2px solid var(--line); }
 nav button { flex:1; border:0; border-radius:0; min-height:74px; padding:4px; color:var(--soft); border-top:5px solid transparent; }
 nav button[aria-current] { color:var(--main); border-top-color:var(--main); }
-dialog { width:min(720px, 96vw); max-height:94vh; border:0; border-radius:16px; padding:22px; color:var(--ink); }
+dialog { width:min(720px, 96vw); max-height:94dvh; overscroll-behavior:contain; border:0; border-radius:16px; padding:22px; color:var(--ink); }
 dialog h2:focus { outline:0; }
 dialog::backdrop { background:rgb(20 35 30 / .55); }
 .acts { position:sticky; bottom:-22px; background:#fff; padding:14px 0; margin-top:8px; }

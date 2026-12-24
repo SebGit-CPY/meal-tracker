@@ -261,6 +261,14 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
     ['Sample Noodle Bowl', [0, 1.5, .75, 0, 2], 315, '', true]]);
   await tap('Skip this card', box()); await box().getByText('2 to go').waitFor(); await shot('two'); await tap('Skip this card', box()); await box().getByText('1 to go').waitFor(); await tap('Skip this card', box()); await closed();
 
+  // With a window open, scrolling never moves the page behind it, and the buttons stay in reach with little height, as with a keyboard open
+  await page('Week'); await p.setViewportSize({ width: 1280, height: 330 }); await p.evaluate(() => { scrollTo(0, 40); editRecipe(); });
+  await box().getByLabel('Name').fill('Fixed name');
+  for (const x of [40, 640]) { await p.mouse.move(x, 150); await p.mouse.wheel(0, 9000); await p.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))); }
+  await until(() => p.evaluate(() => document.querySelector('dialog').scrollTop > 100), 'card scrolls');
+  assert.equal(await p.evaluate(() => scrollY), 40); assert.equal(await box().getByLabel('Name').inputValue(), 'Fixed name');
+  assert(await box().getByRole('button', { name: 'Save', exact: true }).evaluate(b => b.getBoundingClientRect().bottom <= innerHeight)); await tap('Cancel', box()); await closed();
+
   // Fits a portrait tablet without sideways scrolling
   await p.setViewportSize({ width: 800, height: 1280 });
   for (const t of ['Today', 'Recipes', 'Week', 'Prepped', 'Limits', 'Backup']) { await page(t); assert(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), t); }
