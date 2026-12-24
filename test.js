@@ -166,6 +166,17 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
   await p.evaluate(() => change(s => { s.limits.at(-1).v[1] = 4; })); await lists(['Egg cups']);
   await p.evaluate(() => change(s => { s.limits.at(-1).cal = 1000; s.limits.at(-1).v[1] = 5; }));
 
+  // Her own group: made while editing, matched whatever the capitals, offered on other recipes, gone once nothing uses it
+  const editEgg = async () => { await tap('All'); await p.getByRole('button', { name: /^Egg cups/ }).click(); await tap('Edit', box()); await until(() => p.evaluate(() => document.querySelectorAll('dialog').length === 1 && !!document.querySelector('dialog textarea')), 'edit window'); };
+  await editEgg(); await box().getByLabel(/new group/).fill('All'); await tap('Save', box()); assert.match(await box().innerText(), /already used by a button/);
+  await box().getByLabel(/new group/).fill(' Best <3 '); await tap('Save', box()); await closed();
+  await tap('Best <3'); await lists(['Egg cups']);
+  await editEgg(); assert.equal(await box().getByRole('button', { name: 'Best <3' }).getAttribute('aria-pressed'), 'true');
+  await box().getByLabel(/new group/).fill('best <3'); await tap('Save', box()); await closed();
+  assert.deepEqual(await p.evaluate(() => S.recipes.find(r => r.id === 'egg').groups), ['Best <3']);
+  await editEgg(); await tap('Best <3', box()); await tap('Save', box()); await closed();
+  await until(async () => await p.getByRole('button', { name: 'Best <3' }).count() === 0, 'group gone');
+
   // Week view
   await page('Week'); await until(async () => /Within limits on 0 of 2 recorded days/.test(await main()), 'week total');
   assert.match(await main(), /Over on calories/); assert.match(await main(), /Over on starches/); await shot('week');
@@ -205,13 +216,13 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
   await tap('Add', n.locator('dialog')); await n.getByText('Added 1 food and 1 recipe').waitFor();
   const merged = await n.evaluate(async () => { const s = await load(), r = s.recipes.find(r => r.name === 'Turkey chili'); return { days: s.days, limits: s.limits, names: s.recipes.map(r => r.name).sort(), groups: r.groups, photo: await getPhoto(r.id), foods: s.foods.length }; });
   assert.deepEqual(merged, { ...before, names: ['Egg cups', 'Turkey chili'], groups: ['Lunch', 'Dinner'], photo: Object.values(good.photos)[0], foods: 5 });
-  const card = 'data:image/png;base64,' + PNG.toString('base64'), rec = (name, photo) => ({ name, notes: 'Stir.', counts: [0, 1, 0, 0, 2], cal: 210, groups: ['Lunch'], photo });
+  const card = 'data:image/png;base64,' + PNG.toString('base64'), rec = (name, photo) => ({ name, notes: 'Stir.', counts: [0, 1, 0, 0, 2], cal: 210, groups: ['Lunch', 'Soups'], photo });
   await give(n, 'Import file', { ...pack, foods: [], recipes: [rec('Soup', card), rec('Stew', null), rec('turkey CHILI', null)] });
   assert.equal(await n.getByLabel('Add turkey CHILI').isChecked(), false); await n.getByLabel('Add Stew').uncheck();
   if (shots) await n.screenshot({ path: path.join(shots, 'import.png') });
   await tap('Add', n.locator('dialog')); await n.getByText('Added 0 foods and 1 recipe').waitFor();
   const after = await n.evaluate(async () => { const s = await load(), soup = s.recipes.find(r => r.name === 'Soup'); return { names: s.recipes.map(r => r.name).sort(), prepped: s.recipes.find(r => r.name === 'Egg cups').prepped, cal: soup.cal, groups: soup.groups, photo: await getPhoto(soup.id) }; });
-  assert.deepEqual(after, { names: ['Egg cups', 'Soup', 'Turkey chili'], prepped: 2, cal: 210, groups: ['Lunch'], photo: card });
+  assert.deepEqual(after, { names: ['Egg cups', 'Soup', 'Turkey chili'], prepped: 2, cal: 210, groups: ['Lunch', 'Soups'], photo: card });
 
   // Card text to numbers: anything doubtful comes back as null, never as a guess
   const read = await p.evaluate(() => ['2/3 fat, 1/5 starch (because of honey)', '1 + 1/5 fat, 3/4 protein, 1/5 starch, % fruit', '1 protein, 1/2 fat, 1 veggie', '1½ proteins and 2 veggies', '1 protein, 1/2 fot, 1 veggie', '1 protein 1 fat', '12 fat', '', '1⅕ fat, 1⁄2 fruit'].map(t => readBoxes(t).map(n => n && Math.round(n * 100) / 100)));

@@ -225,10 +225,13 @@ function quickAdd() {
   }, 'go']]);
 }
 const byName = list => [...list].sort((a, b) => a.name.localeCompare(b.name));
+const FITS = 'Fits what’s left';
+// Her own groups exist for as long as a recipe is in them.
+const allGroups = () => [...MEALS, ...[...new Set(S.recipes.flatMap(r => r.groups || []))].filter(g => !MEALS.includes(g)).sort((a, b) => a.localeCompare(b))];
 // view keeps the search and the chosen group: { q, only }
 function recipeList(view, date, onpick) {
-  const list = h('div'), FITS = 'Fits what’s left', has = m => S.recipes.some(r => r.groups?.includes(m));
-  const chips = ['All', FITS, ...MEALS.filter(has)].map(name => h('button', { type: 'button', onclick: () => { view.only = name; draw(); } }, name));
+  const list = h('div'), has = m => S.recipes.some(r => r.groups?.includes(m));
+  const chips = ['All', FITS, ...allGroups().filter(has)].map(name => h('button', { type: 'button', onclick: () => { view.only = name; draw(); } }, name));
   function draw() {
     if (!chips.some(c => c.textContent === view.only)) view.only = 'All';
     chips.forEach(c => c.setAttribute('aria-pressed', c.textContent === view.only));
@@ -265,7 +268,8 @@ function editRecipe(r, photo, scan) {
   const name = h('input', { maxlength: 80, value: r?.name }), notes = h('textarea', { rows: 5 }), steps = steppers(r?.counts || [0, 0, 0, 0, 0]), cal = calorieField('Calories for one serving', r?.cal);
   notes.value = r?.notes || '';
   const area = h('div'), file = h('input', { type: 'file', accept: 'image/*', hidden: true, 'aria-label': 'Choose a picture' });
-  const groups = MEALS.map(m => h('button', { type: 'button', 'aria-pressed': String(!!r?.groups?.includes(m)), onclick: e => e.target.setAttribute('aria-pressed', e.target.getAttribute('aria-pressed') !== 'true') }, m));
+  const names = allGroups(), newGroup = h('input', { maxlength: 30, autocomplete: 'off', placeholder: 'Soups' });
+  const groups = names.map(m => h('button', { type: 'button', 'aria-pressed': String(!!r?.groups?.includes(m)), onclick: e => e.target.setAttribute('aria-pressed', e.target.getAttribute('aria-pressed') !== 'true') }, m));
   const setPhoto = p => { photo = p; area.replaceChildren(...(p ? [h('img', { src: p, alt: 'Recipe card' })] : []),
     h('div', { class: 'row' }, btn(p ? 'Retake photo' : 'Take a photo', () => takePhoto(setPhoto)), btn('Choose a picture', () => file.click()), ...(p ? [btn('Remove photo', () => setPhoto(null), 'bad')] : []))); };
   const fileErr = h('p', { class: 'err', role: 'alert' });
@@ -277,12 +281,15 @@ function editRecipe(r, photo, scan) {
   setPhoto(photo);
   const same = scan && S.recipes.some(x => x.name.toLowerCase() === r.name.toLowerCase()), unread = scan ? GROUPS.filter((_, i) => r.counts[i] == null) : [];
   const d = popup(scan ? `Check this card (${scan.left} to go)` : r ? 'Edit recipe' : 'Add recipe', h('div', {},
-    same && h('p', { class: 'err' }, 'You already have a recipe with this name. Skip it if it is the same one.'), h('label', {}, 'Name', name), h('h3', {}, 'Groups (pick any that apply)'), h('div', { class: 'sizes', role: 'group', 'aria-label': 'Groups' }, groups), h('h3', {}, 'Boxes for one serving'),
+    same && h('p', { class: 'err' }, 'You already have a recipe with this name. Skip it if it is the same one.'), h('label', {}, 'Name', name), h('h3', {}, 'Groups (pick any that apply)'), h('div', { class: 'sizes', role: 'group', 'aria-label': 'Groups' }, groups), h('label', {}, 'Or make a new group (optional)', newGroup), h('h3', {}, 'Boxes for one serving'),
     scan && h('p', {}, 'Compare every number with the card.', unread.length > 0 && h('b', { class: 'err' }, ` Could not read ${unread.join(', ').toLowerCase()}. Please fill in.`), r.cal == null && h('b', { class: 'err' }, ' No calories found.')),
     scan?.crop && h('img', { class: 'strip', src: scan.crop, alt: 'The box numbers and calories on the card' }), steps, cal,
     h('h3', {}, 'Recipe card'), area, file, fileErr, h('label', { style: 'margin-top:18px' }, 'Notes, ingredients or steps (optional)', notes)), [[scan ? 'Save and next' : 'Save', async () => {
-    const next = { name: name.value.trim(), counts: steps.map(s => s.read()), cal: cal.read(), notes: notes.value.trim(), groups: MEALS.filter((_, i) => groups[i].getAttribute('aria-pressed') === 'true'), photo: !!photo };
+    const next = { name: name.value.trim(), counts: steps.map(s => s.read()), cal: cal.read(), notes: notes.value.trim(), groups: names.filter((_, i) => groups[i].getAttribute('aria-pressed') === 'true'), photo: !!photo };
     if (!next.name) { name.focus(); throw new Error('Give the recipe a name.'); }
+    const typed = newGroup.value.trim(), group = names.find(g => g.toLowerCase() === typed.toLowerCase()) || typed;
+    if (['All', FITS].includes(group)) { newGroup.focus(); throw new Error('That name is already used by a button. Pick another group name.'); }
+    if (group && !next.groups.includes(group)) next.groups.push(group);
     await change((s, store) => {
       let old = r && s.recipes.find(x => x.id === r.id);
       if (!old) s.recipes.push(old = { id: r?.id || crypto.randomUUID(), prepped: 0 });
@@ -339,6 +346,7 @@ async function saveBackup() {
 }
 const nums = v => Array.isArray(v) && v.length === 5 && v.every(n => Number.isFinite(n) && n >= 0), text = t => typeof t === 'string';
 const cal = c => c == null || (Number.isFinite(c) && c >= 0); // backups from before calories have none
+const isGroups = g => Array.isArray(g) && g.every(text);
 const isPhoto = p => text(p) && p.startsWith('data:image/');
 const isFood = f => text(f?.name) && text(f.amount) && nums(f.counts) && cal(f.cal) && (f.group == null || GROUPS[f.group] !== undefined);
 function checkBackup(b) {
@@ -347,7 +355,7 @@ function checkBackup(b) {
   const ok = b?.app === 'meal-tracker' && b.version === 1 && s && b.photos && typeof b.photos === 'object'
     && Array.isArray(s.limits) && s.limits.length && s.limits.every(l => date(l?.from) && nums(l.v) && cal(l.cal))
     && (s.foods == null || Array.isArray(s.foods) && s.foods.every(f => isFood(f) && text(f.id)))
-    && Array.isArray(s.recipes) && s.recipes.every(r => text(r?.id) && text(r.name) && text(r.notes) && nums(r.counts) && cal(r.cal) && (r.groups == null || Array.isArray(r.groups)) && Number.isFinite(r.prepped))
+    && Array.isArray(s.recipes) && s.recipes.every(r => text(r?.id) && text(r.name) && text(r.notes) && nums(r.counts) && cal(r.cal) && (r.groups == null || isGroups(r.groups)) && Number.isFinite(r.prepped))
     && s.days && typeof s.days === 'object' && Object.entries(s.days).every(([d, list]) => date(d) && Array.isArray(list) && list.every(e => text(e?.id) && text(e.name) && text(e.label) && nums(e.counts) && cal(e.cal) && Number.isFinite(e.size) && Number.isFinite(e.tookOff)))
     && Object.values(b.photos).every(isPhoto);
   if (!ok) throw new Error('That is not a Meal Tracker backup, or it is damaged. Nothing was changed.');
@@ -363,7 +371,7 @@ async function importFile(file) {
     b = { app: b.app, kind: 'import', version: 1, foods: b.state.foods || [], recipes: b.state.recipes.map(r => ({ ...r, groups: r.groups || [], photo: b.photos[r.id] })) };
   }
   if (!(b?.app === 'meal-tracker' && b.kind === 'import' && b.version === 1 && Array.isArray(b.foods) && b.foods.every(isFood) && Array.isArray(b.recipes)
-    && b.recipes.every(r => text(r?.name) && text(r.notes) && nums(r.counts) && cal(r.cal) && Array.isArray(r.groups) && (r.photo == null || isPhoto(r.photo)))))
+    && b.recipes.every(r => text(r?.name) && text(r.notes) && nums(r.counts) && cal(r.cal) && isGroups(r.groups) && (r.photo == null || isPhoto(r.photo)))))
     throw new Error('That is not a Meal Tracker import file, or it is damaged. Nothing was added.');
   const known = (list, x) => (list || []).some(y => y.name.toLowerCase() === x.name.toLowerCase());
   const foods = b.foods.filter(f => !known(S.foods, f)), skipped = b.foods.length - foods.length;
