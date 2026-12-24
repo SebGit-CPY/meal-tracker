@@ -1,3 +1,4 @@
+const VERSION = 12; // same number as in sw.js
 const GROUPS = ['Fats', 'Proteins', 'Starches', 'Fruits', 'Veggies'];
 const ONE = ['fat', 'protein', 'starch', 'fruit', 'veggie'];
 const START_LIMITS = [3, 3, 3, 3, 3]; // placeholders, set on the Limits page
@@ -487,7 +488,7 @@ const PAGES = {
       h('div', { class: 'panel' }, h('h2', {}, 'Save a backup'), h('p', {}, 'Recipes and history are kept only on this tablet. A backup is one file with everything in it, photos included. Keep a copy off the tablet, such as in your email. It is not password protected, so only share it with people you trust.'),
         none(S.backupAt ? `Last backup: ${new Date(S.backupAt).toLocaleDateString(undefined, { dateStyle: 'long' })}` : 'No backup yet.'), btn('Save a backup', saveBackup, 'go')),
       h('div', { class: 'panel' }, h('h2', {}, 'Restore a backup'), h('p', {}, 'Brings back everything from a backup file and replaces what is in the app now.'), btn('Choose a backup file', () => file.click()), file),
-      h('div', { class: 'panel' }, h('h2', {}, 'Import foods or recipes'), h('p', {}, 'Adds the recipes and foods from an import file, or from a backup made on another device. Everything you already have stays. You can check it first.'), btn('Choose an import file', () => add.click(), 'go'), add)];
+      h('div', { class: 'panel' }, h('h2', {}, 'Import foods or recipes'), h('p', {}, 'Adds the recipes and foods from an import file, or from a backup made on another device. Everything you already have stays. You can check it first.'), btn('Choose an import file', () => add.click(), 'go'), add), none(`Version ${VERSION}`)];
   },
 };
 function render() {
@@ -509,9 +510,13 @@ async function refresh() {
   try {
     db = await openDb(); S = await load(); render();
     navigator.storage?.persist?.().catch(() => {});
-    navigator.serviceWorker?.register('sw.js').catch(() => {});
-    const again = () => refresh().catch(e => toast(problem(e)));
-    setInterval(again, 20000); addEventListener('focus', again); document.addEventListener('visibilitychange', again);
+    let worker;
+    navigator.serviceWorker?.register('sw.js').then(r => { worker = r; }).catch(() => {});
+    navigator.serviceWorker?.addEventListener('controllerchange', () => {
+      if (!document.querySelector('#update')) document.querySelector('main').before(h('div', { id: 'update', role: 'status' }, h('span', { class: 'grow' }, 'A new version is ready.'), btn('Update now', () => location.reload())));
+    });
+    const again = () => { if (!document.hidden) worker?.update().catch(() => {}); refresh().catch(e => toast(problem(e))); };
+    setInterval(() => refresh().catch(e => toast(problem(e))), 20000); addEventListener('focus', again); document.addEventListener('visibilitychange', again);
   } catch (e) {
     document.querySelector('main').replaceChildren(h('div', { class: 'panel' }, h('h1', {}, 'The tracker could not open its saved data'), h('p', {}, 'Close every window of it and open it again. It does not work in a private or incognito window.'), none(String(e.message || e))));
   }

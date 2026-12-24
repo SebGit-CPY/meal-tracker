@@ -7,10 +7,13 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
 
 (async () => {
   // Served from a subfolder, the way GitHub Pages does it
+  let newer = false;
+  assert.equal(fs.readFileSync(path.join(__dirname, 'sw.js'), 'utf8').match(/'meal-tracker-(\d+)'/)[1], fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8').match(/VERSION = (\d+)/)[1], 'version numbers differ');
   const server = require('http').createServer((q, a) => {
     const f = path.join(__dirname, path.normalize(new URL(q.url, 'http://x').pathname.replace(/\/$/, '/index.html')).replace('/app/', '/'));
     if (!q.url.startsWith('/app/') || !fs.existsSync(f)) return a.writeHead(404).end();
-    a.writeHead(200, { 'content-type': TYPES[path.extname(f)] || 'text/plain' }).end(fs.readFileSync(f));
+    const body = fs.readFileSync(f);
+    a.writeHead(200, { 'content-type': TYPES[path.extname(f)] || 'text/plain' }).end(newer && f.endsWith('sw.js') ? String(body).replace(/meal-tracker-\d+'/, "meal-tracker-999'") : body);
   });
   await new Promise(ok => server.listen(0, '127.0.0.1', ok));
   const url = `http://127.0.0.1:${server.address().port}/app/`;
@@ -295,6 +298,13 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
     return { ...tries, script: window.slipped ? 'ran' : 'blocked' };
   }, url.replace('127.0.0.1', 'localhost'));
   assert.deepEqual(blocked, { fetch: 'blocked', image: 'blocked', script: 'blocked' });
+
+  // A new version announces itself when she comes back to the app, and switching keeps the data
+  await p.evaluate(() => navigator.serviceWorker.ready.then(() => 0)); await p.reload(); await p.locator('nav button').first().waitFor();
+  assert.equal(await p.getByText('A new version is ready').count(), 0);
+  newer = true; await p.evaluate(() => { dispatchEvent(new Event('focus')); });
+  await p.getByText('A new version is ready').waitFor(); await shot('update'); await tap('Update now'); await p.getByText('A new version is ready').waitFor({ state: 'detached' });
+  await until(() => p.evaluate(async () => (await caches.keys()).sort().join() === 'meal-tracker-999,meal-tracker-reader-1'), 'only the new copy kept');
 
   // Opens with the website gone, data still there
   await p.evaluate(() => navigator.serviceWorker.ready.then(() => 0));
