@@ -275,6 +275,24 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
     ['Sample Noodle Bowl', [0, 1.5, .75, 0, 2], 315, '', true]]);
   await tap('Skip this card', box()); await box().getByText('2 to go').waitFor(); await shot('two'); await tap('Skip this card', box()); await box().getByText('1 to go').waitFor(); await tap('Skip this card', box()); await closed();
 
+  // Weekly guide: a two-page PDF plus a picture, turn and remove pages, newest first, older weeks kept, undo, and it travels in backups
+  await page('Guide'); await tap('Add weekly guide'); await tap('Save', box()); assert.match(await box().innerText(), /at least one page/);
+  const pagesIn = p.getByLabel('Guide pages'), jpg = { name: 'one.jpg', mimeType: 'image/jpeg', buffer: one }, pics = n => until(async () => await p.locator('dialog img').count() === n, n + ' pages');
+  await pagesIn.setInputFiles({ name: 'x.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 nothing') }); await box().getByText('x.pdf could not be opened').waitFor();
+  await pagesIn.setInputFiles([{ name: 'g.pdf', mimeType: 'application/pdf', buffer: scanned }, jpg]); await pics(3);
+  await box().getByRole('button', { name: 'Remove page' }).first().click(); await pics(2);
+  await box().getByRole('button', { name: 'Turn' }).first().click(); await until(() => p.evaluate(() => { const i = document.querySelector('dialog img'); return i.naturalWidth > i.naturalHeight; }), 'turned');
+  await box().getByLabel('Name').fill('Week 1'); await tap('Save', box()); await closed();
+  await tap('Add weekly guide'); await pagesIn.setInputFiles(jpg); await pics(1); await box().getByLabel('Name').fill('Week 2'); await tap('Save', box()); await closed();
+  const showing = (title, n) => until(async () => await p.locator('main h2').first().innerText() === title && await p.locator('main img').count() === n, `${title} with ${n}`);
+  await showing('Week 2', 1); await tap('Week 1'); await showing('Week 1', 2); await tap('Delete'); await showing('Week 2', 1); await tap('Undo');
+  await page('Today'); await page('Guide'); await showing('Week 2', 1); await tap('Week 1'); await showing('Week 1', 2); await shot('guide');
+  await tap('Edit'); await pics(2); await box().getByRole('button', { name: 'Remove page' }).first().click(); await pics(1); await tap('Save', box()); await closed(); await showing('Week 1', 1);
+  assert.equal(await p.evaluate(async () => (await ask(db.transaction('kv').objectStore('kv').getAllKeys())).filter(k => /^photo:.*:\d+$/.test(k)).length), 2); // no leftover pages
+  await page('Backup'); const [gdl] = await Promise.all([p.waitForEvent('download'), tap('Save a backup')]), gfile = path.join(tmp, 'guides.json'); await gdl.saveAs(gfile);
+  await tap('Backup', n.locator('nav')); await n.getByLabel('Import file').setInputFiles(gfile); await n.getByText('2 weekly guides: Week 1, Week 2').waitFor(); await tap('Add', n.locator('dialog'));
+  await tap('Guide', n.locator('nav')); await until(async () => await n.locator('main h2').first().innerText() === 'Week 2' && await n.locator('main img').count() === 1, 'guide on the other device');
+
   // With a window open, scrolling never moves the page behind it, and the buttons stay in reach with little height, as with a keyboard open
   await page('Week'); await p.setViewportSize({ width: 1280, height: 330 }); await p.evaluate(() => { scrollTo(0, 40); editRecipe(); });
   await box().getByLabel('Name').fill('Fixed name');
@@ -285,7 +303,8 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
 
   // Fits a portrait tablet without sideways scrolling
   await p.setViewportSize({ width: 800, height: 1280 });
-  for (const t of ['Today', 'Recipes', 'Week', 'Prepped', 'Limits', 'Backup']) { await page(t); assert(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), t); }
+  for (const t of ['Today', 'Recipes', 'Guide', 'Week', 'Prepped', 'Limits', 'Backup']) { await page(t); assert(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), t); }
+  await p.setViewportSize({ width: 600, height: 960 }); assert(await p.evaluate(() => [...document.querySelectorAll('nav button')].every(b => b.scrollWidth <= b.clientWidth)), 'tab names fit a small tablet');
   await page('Today'); await shot('portrait');
 
   assert.deepEqual(errors, []);

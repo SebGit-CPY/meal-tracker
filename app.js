@@ -1,4 +1,4 @@
-const VERSION = 12; // same number as in sw.js
+const VERSION = 13; // same number as in sw.js
 const GROUPS = ['Fats', 'Proteins', 'Starches', 'Fruits', 'Veggies'];
 const ONE = ['fat', 'protein', 'starch', 'fruit', 'veggie'];
 const START_LIMITS = [3, 3, 3, 3, 3]; // placeholders, set on the Limits page
@@ -104,6 +104,7 @@ function h(tag, props, ...kids) {
 }
 const btn = (text, onclick, cls) => h('button', { type: 'button', class: cls, onclick: async () => { try { await onclick(); } catch (e) { toast(problem(e)); } } }, text);
 const problem = e => e.name === 'QuotaExceededError' ? 'The tablet is out of space, so that was not saved.' : e.message || 'Something went wrong. That was not saved.';
+let guideOpen; // the weekly guide being looked at, or the newest
 let toastTimer;
 function toast(text, undo) {
   const box = document.querySelector('#toast');
@@ -327,6 +328,41 @@ async function takePhoto(use) {
   } catch { status.textContent = cannot; }
 }
 
+// ---------- weekly guide ----------
+const guideKey = (g, i) => `photo:${g.id}:${i}`;
+const guidePhotos = g => Promise.all(Array.from({ length: g.pages }, (_, i) => ask(db.transaction('kv').objectStore('kv').get(guideKey(g, i)))));
+function putGuide(s, store, g, photos) {
+  const old = (s.guides ||= []).findIndex(x => x.id === g.id);
+  if (old >= 0) for (let i = 0; i < s.guides[old].pages; i++) store.delete(guideKey(g, i));
+  s.guides.splice(old < 0 ? s.guides.length : old, 1, { ...g, pages: photos.length });
+  photos.forEach((p, i) => store.put(p, guideKey(g, i)));
+}
+function editGuide(g, photos = []) {
+  const name = h('input', { maxlength: 80, value: g?.name || `Week of ${toDate(today()).toLocaleDateString(undefined, { month: 'long', day: 'numeric' })}` });
+  const list = h('div'), status = h('p', { class: 'err', role: 'alert' });
+  const file = h('input', { type: 'file', multiple: true, accept: 'image/*,application/pdf,.pdf', hidden: true, 'aria-label': 'Guide pages', onchange: async () => {
+    const files = [...file.files]; file.value = ''; status.textContent = 'Opening…';
+    try { photos.push(...await pictures(files)); status.textContent = ''; } catch (e) { status.textContent = e.message; }
+    draw();
+  } });
+  const draw = () => list.replaceChildren(...photos.map((p, i) => h('div', {}, h('img', { class: 'strip', src: p, alt: `Page ${i + 1}` }), h('div', { class: 'row', style: 'margin-bottom:18px' },
+    btn('Turn', async () => { const image = new Image(); image.src = p; await image.decode(); photos[i] = shrink(turned(image, 90), 2200); draw(); }), btn('Remove page', () => { photos.splice(i, 1); draw(); }, 'bad')))));
+  draw();
+  popup(g ? 'Edit weekly guide' : 'Add weekly guide', h('div', {}, h('label', {}, 'Name', name), h('div', { class: 'row', style: 'margin-bottom:18px' }, btn('Take a photo', () => takePhoto(p => { photos.push(p); draw(); })), btn('Choose scans or pictures', () => file.click())), file, status, list), [['Save', async () => {
+    if (!name.value.trim()) { name.focus(); throw new Error('Give it a name, like the week it is for.'); }
+    if (!photos.length) throw new Error('Add at least one page first.');
+    const next = { id: g?.id || crypto.randomUUID(), name: name.value.trim(), added: g?.added || Date.now() };
+    guideOpen = next.id;
+    await change((s, store) => putGuide(s, store, next, photos));
+    toast(`Saved ${next.name}`);
+  }, 'go']]);
+}
+async function deleteGuide(g) {
+  const photos = await guidePhotos(g);
+  await change((s, store) => { s.guides = s.guides.filter(x => x.id !== g.id); photos.forEach((_, i) => store.delete(guideKey(g, i))); });
+  toast(`Deleted ${g.name}`, () => change((s, store) => putGuide(s, store, g, photos)));
+}
+
 // ---------- prepped ----------
 function setPrepped(r, adding) {
   const step = stepper(adding ? 'Portions made' : 'Portions left', adding ? 1 : r.prepped, 1);
@@ -356,6 +392,7 @@ function checkBackup(b) {
   const ok = b?.app === 'meal-tracker' && b.version === 1 && s && b.photos && typeof b.photos === 'object'
     && Array.isArray(s.limits) && s.limits.length && s.limits.every(l => date(l?.from) && nums(l.v) && cal(l.cal))
     && (s.foods == null || Array.isArray(s.foods) && s.foods.every(f => isFood(f) && text(f.id)))
+    && (s.guides == null || Array.isArray(s.guides) && s.guides.every(g => text(g?.id) && text(g.name) && Number.isFinite(g.added) && Number.isInteger(g.pages) && g.pages >= 0 && g.pages < 100))
     && Array.isArray(s.recipes) && s.recipes.every(r => text(r?.id) && text(r.name) && text(r.notes) && nums(r.counts) && cal(r.cal) && (r.groups == null || isGroups(r.groups)) && Number.isFinite(r.prepped))
     && s.days && typeof s.days === 'object' && Object.entries(s.days).every(([d, list]) => date(d) && Array.isArray(list) && list.every(e => text(e?.id) && text(e.name) && text(e.label) && nums(e.counts) && cal(e.cal) && Number.isFinite(e.size) && Number.isFinite(e.tookOff)))
     && Object.values(b.photos).every(isPhoto);
@@ -366,9 +403,11 @@ const readJson = async file => { try { return JSON.parse(await file.text()); } c
 const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 // Adds foods and recipes from an import file, or from a backup made on another device. Never replaces or removes anything.
 async function importFile(file) {
-  let b = await readJson(file);
+  let b = await readJson(file), guides = [], photos;
   if (b?.state) {
     checkBackup(b);
+    photos = b.photos;
+    guides = (b.state.guides || []).filter(g => !(S.guides || []).some(x => x.id === g.id)).sort((x, y) => x.added - y.added);
     b = { app: b.app, kind: 'import', version: 1, foods: b.state.foods || [], recipes: b.state.recipes.map(r => ({ ...r, groups: r.groups || [], photo: b.photos[r.id] })) };
   }
   if (!(b?.app === 'meal-tracker' && b.kind === 'import' && b.version === 1 && Array.isArray(b.foods) && b.foods.every(isFood) && Array.isArray(b.recipes)
@@ -378,20 +417,22 @@ async function importFile(file) {
   const foods = b.foods.filter(f => !known(S.foods, f)), skipped = b.foods.length - foods.length;
   const ticks = b.recipes.map(r => h('input', { type: 'checkbox', class: 'tick', 'aria-label': `Add ${r.name}`, checked: !known(S.recipes, r) }));
   popup('Import', h('div', {}, b.foods.length > 0 && h('p', {}, `${count(foods.length, 'new food')} for your food list.${skipped ? ` ${skipped} already there will be skipped.` : ''}`),
+    guides.length > 0 && h('p', {}, `${count(guides.length, 'weekly guide')}: ${guides.map(g => g.name).join(', ')}`),
     b.recipes.length > 0 && h('p', {}, 'Check each recipe against its card, and untick any you do not want.'),
     h('ul', {}, b.recipes.map((r, i) => h('li', {}, ticks[i], h('div', { class: 'grow' }, r.name, h('small', {}, describeAll(r.counts, r.cal)), known(S.recipes, r) && h('small', { class: 'err' }, 'You already have a recipe with this name.'),
       r.photo && h('details', {}, h('summary', {}, 'See the card'), h('img', { src: r.photo, alt: `Recipe card for ${r.name}` }))))))), [['Add', async () => {
     const chosen = b.recipes.filter((_, i) => ticks[i].checked);
-    if (!foods.length && !chosen.length) throw new Error('There is nothing new to add.');
+    if (!foods.length && !chosen.length && !guides.length) throw new Error('There is nothing new to add.');
     await change((s, store) => {
       s.foods = [...(s.foods || []), ...foods.map(({ name, amount, counts, cal, group }) => ({ id: crypto.randomUUID(), name, amount, counts, cal, group }))];
+      for (const g of guides) putGuide(s, store, { id: g.id, name: g.name, added: g.added }, Array.from({ length: g.pages }, (_, i) => photos[`${g.id}:${i}`]).filter(Boolean));
       for (const { name, counts, cal, notes, groups, photo } of chosen) {
         const id = crypto.randomUUID();
         s.recipes.push({ id, name, counts, cal, notes, groups, photo: !!photo, prepped: 0 });
         if (photo) store.put(photo, 'photo:' + id);
       }
     });
-    toast(`Added ${count(foods.length, 'food')} and ${count(chosen.length, 'recipe')}`);
+    toast(`Added ${count(foods.length, 'food')} and ${count(chosen.length, 'recipe')}${guides.length ? `, plus ${count(guides.length, 'weekly guide')}` : ''}`);
   }, 'go']]);
 }
 async function restore(file) {
@@ -452,6 +493,13 @@ const PAGES = {
     return [h('div', { class: 'row top' }, h('h1', {}, 'Recipes'), h('div', { class: 'row' }, scanButtons(), btn('Add recipe', () => editRecipe(), 'go'))),
       h('div', { class: 'panel' }, recipeList(view, today(), r => showRecipe(r, today()).catch(e => toast(problem(e)))))];
   },
+  Guide() {
+    const guides = [...(S.guides || [])].sort((a, b) => b.added - a.added), g = guides.find(g => g.id === guideOpen) || guides[0], pages = h('div');
+    if (g) guidePhotos(g).then(photos => pages.replaceChildren(...photos.filter(Boolean).map((p, i) => h('img', { class: 'strip', src: p, alt: `${g.name}, page ${i + 1}` })))).catch(e => toast(problem(e)));
+    return [h('div', { class: 'row top' }, h('h1', {}, 'Weekly guide'), btn('Add weekly guide', () => editGuide(), 'go')),
+      h('div', { class: 'panel' }, g ? [h('div', { class: 'row top' }, h('h2', {}, g.name), h('div', { class: 'row' }, btn('Edit', async () => editGuide(g, await guidePhotos(g))), btn('Delete', () => deleteGuide(g), 'bad'))), pages] : none('Nothing here yet. Add a photo or scan of this week’s guide.')),
+      guides.length > 1 && h('div', { class: 'panel' }, h('h2', {}, 'Other weeks'), guides.filter(x => x !== g).map(x => h('button', { type: 'button', class: 'pick', onclick: () => { guideOpen = x.id; render(); scrollTo(0, 0); } }, x.name)))];
+  },
   Week() {
     const days = Array.from({ length: 7 }, (_, i) => moveDay(today(), -i)).map(date => {
       const list = S.days[date] || [], used = totals(S, date), limit = limitsFor(S, date);
@@ -488,12 +536,12 @@ const PAGES = {
       h('div', { class: 'panel' }, h('h2', {}, 'Save a backup'), h('p', {}, 'Recipes and history are kept only on this tablet. A backup is one file with everything in it, photos included. Keep a copy off the tablet, such as in your email. It is not password protected, so only share it with people you trust.'),
         none(S.backupAt ? `Last backup: ${new Date(S.backupAt).toLocaleDateString(undefined, { dateStyle: 'long' })}` : 'No backup yet.'), btn('Save a backup', saveBackup, 'go')),
       h('div', { class: 'panel' }, h('h2', {}, 'Restore a backup'), h('p', {}, 'Brings back everything from a backup file and replaces what is in the app now.'), btn('Choose a backup file', () => file.click()), file),
-      h('div', { class: 'panel' }, h('h2', {}, 'Import foods or recipes'), h('p', {}, 'Adds the recipes and foods from an import file, or from a backup made on another device. Everything you already have stays. You can check it first.'), btn('Choose an import file', () => add.click(), 'go'), add), none(`Version ${VERSION}`)];
+      h('div', { class: 'panel' }, h('h2', {}, 'Import foods or recipes'), h('p', {}, 'Adds the recipes, foods and weekly guides from an import file, or from a backup made on another device. Everything you already have stays. You can check it first.'), btn('Choose an import file', () => add.click(), 'go'), add), none(`Version ${VERSION}`)];
   },
 };
 function render() {
   document.querySelector('main').replaceChildren(...PAGES[tab]().filter(Boolean));
-  document.querySelector('nav').replaceChildren(...Object.keys(PAGES).map(p => h('button', { type: 'button', 'aria-current': p === tab && 'page', onclick: () => { tab = p; day = today(); view = { q: '', only: 'All' }; render(); scrollTo(0, 0); } }, p)));
+  document.querySelector('nav').replaceChildren(...Object.keys(PAGES).map(p => h('button', { type: 'button', 'aria-current': p === tab && 'page', onclick: () => { tab = p; day = today(); guideOpen = null; view = { q: '', only: 'All' }; render(); scrollTo(0, 0); } }, p)));
 }
 
 // ---------- start ----------

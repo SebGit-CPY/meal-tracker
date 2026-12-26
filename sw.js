@@ -1,6 +1,6 @@
 // Keeps a copy of the app on the tablet so it opens without internet.
 // Change the number here and VERSION in app.js whenever any file changes, or tablets keep the old version.
-const CACHE = 'meal-tracker-12';
+const CACHE = 'meal-tracker-13';
 const READER = 'meal-tracker-reader-1'; // the large files in ocr/, kept across updates. Change when they change.
 const FILES = ['./', 'app.js', 'scan.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));

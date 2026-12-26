@@ -63,6 +63,21 @@ async function drawPage(pdfjs, page) {
     return { text, words: text.split(' ').map(w => ({ text: w, confidence: 100 })), rowAttributes: { rowHeight: tall }, bbox: { x0: parts[0].x, x1: Math.max(...parts.map(p => p.end)), y0: y - tall, y1: y + tall * 0.3 } };
   }) };
 }
+// Every page of the chosen files as a picture, without reading any text.
+async function pictures(files) {
+  const out = [];
+  for (const file of files) {
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (String.fromCharCode(...bytes.slice(0, 1024)).includes('%PDF')) {
+        const { pdfjs, pdf } = await openPdf(bytes);
+        for (let n = 1; n <= pdf.numPages; n++) out.push(shrink((await drawPage(pdfjs, await pdf.getPage(n))).canvas, 2200));
+        await pdf.loadingTask.destroy();
+      } else out.push(shrink(await createImageBitmap(file), 2200));
+    } catch (e) { throw new Error(e.message === NOT_LOADED ? NOT_LOADED : `${file.name} could not be opened. Try a JPG or an unlocked PDF.`); }
+  }
+  return out;
+}
 function turned(image, turn) {
   const k = Math.min(1, 2600 / Math.max(image.width, image.height)), w = Math.round(image.width * k), ht = Math.round(image.height * k), side = turn % 180;
   const c = h('canvas', { width: side ? ht : w, height: side ? w : ht }), g = c.getContext('2d');
